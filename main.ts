@@ -3,6 +3,8 @@
 //
 // Usage:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json|directory>
+//   (no --input: defaults to $MAKEFUN_INPUT_DIR — the grader runs bare
+//   `node /bot/main.ts` with the sealed snapshot mounted at /input)
 //
 // Writes out/board.json (the gate rows), out/data.js (dashboard data),
 // out/dashboard/ (the dashboard source), out/screenshots/ (copied from the
@@ -29,10 +31,17 @@ const OUT_DIR = resolve(process.env.MAKEFUN_OUTPUT_DIR ?? 'out');
 
 function parseInput(argv: string[]): string {
   const idx = argv.indexOf('--input');
-  if (idx === -1 || !argv[idx + 1]) {
-    throw new Error('usage: node main.ts --input <snapshot.json|directory>');
+  if (idx !== -1 && argv[idx + 1]) {
+    return argv[idx + 1];
   }
-  return argv[idx + 1];
+  // The grader runs bare `node /bot/main.ts` with no arguments; the sealed
+  // snapshot is mounted at MAKEFUN_INPUT_DIR (/input). loadSnapshot() already
+  // accepts a directory (it reads snapshot.json inside it).
+  const envDir = process.env.MAKEFUN_INPUT_DIR;
+  if (envDir) {
+    return envDir;
+  }
+  throw new Error('usage: node main.ts --input <snapshot.json|directory> (or set MAKEFUN_INPUT_DIR)');
 }
 
 function money(n: number): string {
