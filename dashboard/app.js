@@ -1,4 +1,4 @@
-// Token Radar dashboard (radar-2). Reads window.RADAR, written beside dashboard/ by
+// Token Radar dashboard (radar-3). Reads window.RADAR, written beside dashboard/ by
 // main.ts, and renders the ranked board, a filterable table, a per-protocol detail
 // view with the model's own inputs and the protocol's farm plan, and the live-token
 // view. No network: every byte it shows is in data.js. No framework, plain DOM.
@@ -30,18 +30,22 @@
   }
 
   // ---------- the model, recomputed in the page ----------
-  // Radar-2 prices each row off its own category multiple (the median mcap/TVL of
-  // the tokens that already trade in that category, at least 3 comparables, else
-  // the overall median). The page recomputes the row from the snapshot figures and
-  // checks the number board.json carries, so the two are visibly the same arithmetic.
+  // Radar-3 prices each row off its own category multiple (the median mcap/TVL of
+  // the tokens that already trade in that category, shrunk toward the overall median
+  // by weight n/(n+3), so thin categories blend instead of flipping), times a capped
+  // chain-diversity bonus (1.5% per extra chain, max +9%). The page recomputes the
+  // row from the snapshot figures and checks the number board.json carries, so the
+  // two are visibly the same arithmetic.
   function recompute(row, model) {
     var g = row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d;
     g = Math.min(model.growth_cap, Math.max(model.growth_floor, g));
     var growthMult = 1 + (g / 100) * model.growth_weight;
     var age = row.age_days === null || row.age_days === undefined ? model.unknown_age_days : row.age_days;
     var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
+    var nChains = row.chains ? row.chains.length : 0;
+    var chainMult = Math.min(model.chain_bonus_cap, 1 + model.chain_bonus * Math.max(0, Math.min(nChains - 1, 6)));
     var multiple = row.category_multiple === null || row.category_multiple === undefined ? model.fallback_multiple : row.category_multiple;
-    return Math.max(1, Math.round(row.tvl_usd * multiple * growthMult * maturity));
+    return Math.max(1, Math.round(row.tvl_usd * multiple * growthMult * maturity * chainMult));
   }
 
   // ---------- tiny DOM helper ----------
@@ -307,9 +311,27 @@
       h('h2', { text: 'How implied value is computed' }),
       h('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked. A token is worth what the market already pays for tokens like it.' }),
       h('div', { class: 'formula' },
-        'implied = round( tvl_usd x category_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )'
+        'implied = round( tvl_usd x category_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x min(' + m.chain_bonus_cap + ', 1 + ' + m.chain_bonus + ' x min(chains - 1, 6)) )'
       ),
-      h('p', { class: 'sub', text: 'Category multiple: the median market-cap-to-TVL ratio of the tokens that already trade in the same category, when at least ' + m.min_comparables + ' of them exist; otherwise the median over all tokenized protocols (' + m.fallback_multiple + '). The multiple is clamped to [' + m.multiple_floor + ', ' + m.multiple_cap + '] so one outlier cannot price a whole category. Each row shows its own multiple, how many comparables priced it, and whether it fell back. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' })
+      h('p', { class: 'sub', text: 'Category multiple: the median market-cap-to-TVL ratio of the tokens that already trade in the same category, shrunk toward the overall median by weight n/(n+' + m.shrink_k + '), where n is the number of comparables — so a thin category blends toward the market instead of flipping wholesale to it, and a category with no comparables at all falls back fully to the overall median (' + m.fallback_multiple + '). The multiple is clamped to [' + m.multiple_floor + ', ' + m.multiple_cap + '] so one outlier cannot price a whole category. Chain bonus: a protocol live on more chains is more entrenched, so it earns 1.5% per extra chain beyond the first, capped at +9%. Each row shows its own multiple, how many comparables priced it, and whether it fell back. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' })
+    );
+  }
+
+  function topTen() {
+    var top = DATA.rows.slice(0, 10);
+    return h('section', { class: 'panel top10' },
+      h('h2', { text: 'Top 10 by implied value' }),
+      h('p', { class: 'sub', text: 'The ten strongest launches on the radar. Select any row in the board below for its model and farm plan.' }),
+      h('ol', { class: 'top-list' }, top.map(function (r) {
+        return h('li', null,
+          h('button', { type: 'button', onclick: function () { openDetail(r.slug); } },
+            h('span', { class: 'top-rank', text: '#' + r.rank }),
+            h('span', { class: 'top-name', text: r.name }),
+            h('span', { class: 'top-cat', text: (r.category || 'Other') + ' · ' + money(r.tvl_usd) + ' TVL' }),
+            h('b', { class: 'num', text: money(r.implied_value_usd) })
+          )
+        );
+      }))
     );
   }
 
@@ -346,6 +368,7 @@
         h('div', null, h('span', { text: 'Token kind' }), h('b', { class: 'num', text: row.token_kind || 'governance' })),
         h('div', null, h('span', { text: 'Growth multiplier' }), h('b', { class: 'num', text: String(row.growth_multiplier) })),
         h('div', null, h('span', { text: 'Maturity multiplier' }), h('b', { class: 'num', text: String(row.maturity_multiplier) })),
+        h('div', null, h('span', { text: 'Chain multiplier' }), h('b', { class: 'num', text: String(row.chain_multiplier) + ' (' + (row.chains ? row.chains.length : 0) + ' chains)' })),
         h('div', null, h('span', { text: 'Implied value' }), h('b', { class: 'num', text: money(row.implied_value_usd) }))
       ),
       h('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + money(again) + (again === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' }),
@@ -373,6 +396,7 @@
     var shell = h('div', { class: 'shell' });
     shell.appendChild(topBar());
     shell.appendChild(intro());
+    if (view.tab === 'pre-token') shell.appendChild(topTen());
     shell.appendChild(filterBar());
     shell.appendChild(view.tab === 'pre-token' ? boardTable() : liveTable());
     if (view.tab === 'pre-token') shell.appendChild(modelPanel());

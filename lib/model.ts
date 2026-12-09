@@ -10,15 +10,29 @@
 // worth what the market already pays for tokens like it, so each category is priced off the tokens
 // that already trade in that category.
 //
+// radar-3 changes over the starter (radar-2), all from the snapshot's own figures:
+//   1. Shrinkage, not a hard fallback: a category with few comparables no longer flips
+//      wholesale to the overall median. The category median is blended with the overall
+//      median by weight n/(n+3), so 3 comparables give a 50/50 blend and 9 give 75/25.
+//      Thin categories stop jumping on one outlier.
+//   2. Chain diversity: a protocol live on more chains is more entrenched, so it earns
+//      1.5% per extra chain beyond the first, capped at +9% (7+ chains). Small, capped,
+//      and stated on every row.
+//   3. The early radar carries 240 rows instead of 160, so the long tail below the floor
+//      is covered further down by TVL.
+//
 //   comparables  = tokenized protocols in the same category with TVL > 0
-//   multiple     = median(mcap_usd / tvl_usd) over comparables, when there are at least 3;
-//                  otherwise the median over ALL tokenized protocols (the fallback)
+//   catMedian    = median(mcap_usd / tvl_usd) over comparables, when there is at least 1;
+//                  otherwise the overall median
+//   weight       = n / (n + 3) where n is the comparable count
+//   multiple     = weight x catMedian + (1 - weight) x overallMedian
 //   multiple     is clamped to [0.02, 1.00] so one outlier cannot price a whole category
 //   base         = tvl_usd x multiple
 //   growth       = clamp(change_7d, -60, 120) per cent
 //   growthMult   = 1 + (growth / 100) x GROWTH_WEIGHT
 //   maturity     = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
-//   implied      = max(1, round(base x growthMult x maturity))
+//   chains       = 1 + 0.015 x min(chains - 1, 6), capped at 1.09
+//   implied      = max(1, round(base x growthMult x maturity x chains))
 //
 // The category multiple, the number of comparables behind it and whether it fell back are written on
 // every row, so a reader can see exactly what priced it. The constants are stated in the dashboard.
@@ -61,6 +75,9 @@ export interface ModelConstants {
   maturity_range: number;
   maturity_days: number;
   unknown_age_days: number;
+  shrink_k: number;
+  chain_bonus: number;
+  chain_bonus_cap: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -75,13 +92,16 @@ export const MODEL: ModelConstants = {
   maturity_range: 0.4,
   maturity_days: 1095,
   unknown_age_days: 365,
+  shrink_k: 3,
+  chain_bonus: 0.015,
+  chain_bonus_cap: 1.09,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
-export const EARLY_ROWS = 160;
+export const EARLY_ROWS = 240;
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -117,6 +137,7 @@ export interface BoardRow {
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
+    chain_multiplier: number;
     age_days: number | null;
     category_multiple: number;
     comparables: number;
@@ -142,6 +163,7 @@ export interface RadarRow {
   implied_value_usd: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  chain_multiplier: number;
   category_multiple: number;
   comparables: number;
   fell_back: boolean;
@@ -240,14 +262,20 @@ export function buildComparables(protocols: SnapshotProtocol[], model: ModelCons
   return { byCategory, overall };
 }
 
-/** The multiple one protocol is priced off: its category's median, or the overall median. */
+/** The multiple one protocol is priced off: its category's median shrunk toward the overall
+ *  median by weight n/(n+K). Thin categories blend toward the market instead of flipping
+ *  wholesale to it; a category with no comparables at all still falls back fully. */
 export function categoryMultiple(p: SnapshotProtocol, comps: Comparables, model: ModelConstants): { multiple: number; count: number; fellBack: boolean } {
   const cat = p.category ?? '(none)';
   const entry = comps.byCategory.get(cat);
-  if (entry && entry.count >= model.min_comparables) {
-    return { multiple: entry.multiple, count: entry.count, fellBack: false };
+  const count = entry ? entry.count : 0;
+  if (!entry || count === 0) {
+    return { multiple: comps.overall, count: 0, fellBack: true };
   }
-  return { multiple: comps.overall, count: entry ? entry.count : 0, fellBack: true };
+  const w = count / (count + model.shrink_k);
+  const blended = w * entry.multiple + (1 - w) * comps.overall;
+  const multiple = Math.min(model.multiple_cap, Math.max(model.multiple_floor, blended));
+  return { multiple, count, fellBack: false };
 }
 
 /** What kind of token a launch would be, from the category alone. */
@@ -267,23 +295,24 @@ export function tokenCaveat(kind: TokenKind): string | null {
   return null;
 }
 
-/** The three multipliers and the implied value one protocol gets under `model`. */
+/** The four multipliers and the implied value one protocol gets under `model`. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
   comps: Comparables,
-): { implied: number; growthPct: number; growthMult: number; maturityMult: number; age: number | null; multiple: number; count: number; fellBack: boolean } {
+): { implied: number; growthPct: number; growthMult: number; maturityMult: number; chainMult: number; age: number | null; multiple: number; count: number; fellBack: boolean } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
+  const chainMult = Math.min(model.chain_bonus_cap, 1 + model.chain_bonus * Math.max(0, Math.min(protocol.chains.length - 1, 6)));
   const { multiple, count, fellBack } = categoryMultiple(protocol, comps, model);
   const base = protocol.tvl_usd * multiple;
-  const implied = Math.max(1, Math.round(base * growthMult * maturityMult));
-  return { implied, growthPct, growthMult, maturityMult, age, multiple, count, fellBack };
+  const implied = Math.max(1, Math.round(base * growthMult * maturityMult * chainMult));
+  return { implied, growthPct, growthMult, maturityMult, chainMult, age, multiple, count, fellBack };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -332,9 +361,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const { implied, growthPct, growthMult, maturityMult, age, multiple, count, fellBack } = impliedValue(p, snapshot.as_of, model, comps);
+    const { implied, growthPct, growthMult, maturityMult, chainMult, age, multiple, count, fellBack } = impliedValue(p, snapshot.as_of, model, comps);
     const kind = tokenKind(p);
-    return { p, implied, growthPct, growthMult, maturityMult, age, multiple, count, fellBack, kind };
+    return { p, implied, growthPct, growthMult, maturityMult, chainMult, age, multiple, count, fellBack, kind };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -357,6 +386,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
+      chain_multiplier: round4(s.chainMult),
       age_days: s.age,
       category_multiple: s.multiple,
       comparables: s.count,
@@ -495,6 +525,7 @@ export function radarRow(row: BoardRow): RadarRow {
     implied_value_usd: row.implied_value_usd,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
+    chain_multiplier: row.model.chain_multiplier,
     category_multiple: row.model.category_multiple,
     comparables: row.model.comparables,
     fell_back: row.model.fell_back,

@@ -1,7 +1,7 @@
-// Token Radar radar-2: the model prices each protocol off its own category's
-// median mcap/TVL (tokens that already trade), not a flat rate, and the
-// dashboard shows the multiple, the comparables and the caveats per row.
-console.log('Token Radar radar-2: category-priced board, 200 rows, dashboard + 3 screenshots.');
+// Token Radar radar-3: shrinkage-blended category multiples, a capped chain-diversity
+// bonus, 280 rows, and a dashboard that shows the model, the comparables and the
+// caveats per row.
+console.log('Token Radar radar-3: shrinkage-priced board, 280 rows, dashboard + 3 screenshots.');
 // A working token-radar-01 entry (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
