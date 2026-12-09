@@ -3,12 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar: pre-token protocols ranked by implied value</title>
+<title>Token Radar — Pre-Token DeFi Radar</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<a class="skip" href="#board">Skip to the board</a>
-<main id="board" tabindex="-1" aria-busy="true"></main>
+<header class="hero">
+  <p class="eyebrow">TOKEN RADAR &middot; DEFI LLAMA SNAPSHOT <span id="asOf"></span></p>
+  <h1>Which pre-token protocol is worth farming next?</h1>
+  <p class="lede" id="lede"></p>
+  <p class="meta" id="coverage"></p>
+</header>
+
+<main>
+  <section aria-labelledby="spotlight-h">
+    <h2 id="spotlight-h">Top 10 spotlight</h2>
+    <p class="hint">The ten largest implied token values on the board. Click any card to see its model breakdown and farm plan.</p>
+    <div id="spotlight" class="spotlight"></div>
+  </section>
+
+  <section aria-labelledby="board-h">
+    <h2 id="board-h">The board</h2>
+    <div class="controls">
+      <label>Search <input id="q" type="search" placeholder="protocol or category" autocomplete="off"></label>
+      <label>Category <select id="cat"><option value="">All categories</option></select></label>
+      <label>Sort <select id="sort">
+        <option value="implied-desc">Implied value (high to low)</option>
+        <option value="implied-asc">Implied value (low to high)</option>
+        <option value="tvl-desc">TVL (high to low)</option>
+        <option value="name">Name (A to Z)</option>
+      </select></label>
+      <span id="count" class="count"></span>
+    </div>
+    <table id="board">
+      <thead><tr>
+        <th>#</th><th>Protocol</th><th>Category</th><th>TVL</th>
+        <th>Implied value</th><th>Multiple</th><th>Chains</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section id="detail" aria-labelledby="detail-h" hidden>
+    <h2 id="detail-h">Protocol detail</h2>
+    <div id="detail-body"></div>
+  </section>
+
+  <section aria-labelledby="live-h">
+    <h2 id="live-h">Already live — set aside</h2>
+    <p class="hint" id="live-intro"></p>
+    <table id="live">
+      <thead><tr>
+        <th>Protocol</th><th>Category</th><th>TVL</th><th>Market cap</th><th>mcap / TVL</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="model-h">
+    <h2 id="model-h">How the radar prices a protocol</h2>
+    <div class="formula">
+      <p><strong>implied value = TVL &times; category multiple &times; growth &times; maturity &times; chain diversity</strong></p>
+      <ul>
+        <li><strong>Category multiple.</strong> The median mcap/TVL of the tokens that already trade in the same category, shrunk toward the overall median (0.169) by weight n/(n+3), where n is the number of trading comparables. A category with no trading token falls back to the overall median. Clamped to [0.02, 1.00]. The shrinkage stops a thin category from flipping wholesale to a single outlier.</li>
+        <li><strong>Growth.</strong> 1 + clamp(7-day TVL change, &minus;60%, +120%) / 100 &times; 0.5. Flat TVL scores 1.00; a missing change counts as 0.</li>
+        <li><strong>Maturity.</strong> 0.6 + min(age in days, 1095) / 1095 &times; 0.4. Older protocols are worth more per TVL dollar; unknown listing dates assume 365 days.</li>
+        <li><strong>Chain diversity.</strong> min(1.09, 1 + 0.015 &times; min(chains &minus; 1, 6)) — +1.5% per extra chain, capped at +9%.</li>
+      </ul>
+      <p id="verify" class="verify"></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Token Radar &middot; snapshot 14 Nov 2026 &middot; 758 protocols &middot; board: 40 watchlist + 186 early, 24 live set aside &middot; MIT</p>
+</footer>
+
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
